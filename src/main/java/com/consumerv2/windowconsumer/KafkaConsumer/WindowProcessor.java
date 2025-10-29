@@ -41,14 +41,14 @@ public class WindowProcessor {
         List<WindowStateManager.WindowState> readyWindows = windowStateManager.getWindowsReadyToProcess();
 
         if (!readyWindows.isEmpty()) {
-            log.info("⏰ Found {} windows ready to process", readyWindows.size());
+            log.info("Found {} windows ready to process", readyWindows.size());
         }
 
         for (WindowStateManager.WindowState window : readyWindows) {
             try {
                 processWindow(window);
             } catch (Exception e) {
-                log.error("❌ Error processing window for TransactionID: {}",
+                log.error("Error processing window for TransactionID: {}",
                         window.getTransactionId(), e);
             }
         }
@@ -64,7 +64,7 @@ public class WindowProcessor {
 
         String closureReason = window.isComplete() ? "All responses received" : "Window timeout";
 
-        log.info("🔔 Window CLOSING for TransactionID: {} - Reason: {} - Received {}/{} responses (Window duration: {} minutes)",
+        log.info("Window CLOSING for TransactionID: {} - Reason: {} - Received {}/{} responses (Window duration: {} minutes)",
                 transactionId,
                 closureReason,
                 responses.size(),
@@ -74,25 +74,25 @@ public class WindowProcessor {
         try {
             // Update DB with received responses
             int updatedCount = updateDatabaseWithResponses(transactionId, responses);
-            log.info("✅ DB updated - TransactionID: {}, Updated records: {}",
+            log.info("DB updated - TransactionID: {}, Updated records: {}",
                     transactionId, updatedCount);
 
             // Apply default tax for missing responses (only if some are missing)
             if (responses.size() < expectedCount) {
                 int defaultedCount = applyDefaultTaxForMissingResponses(transactionId);
                 if (defaultedCount > 0) {
-                    log.info("⚠️ Applied default tax - TransactionID: {}, Missing responses: {}",
+                    log.info("Applied default tax - TransactionID: {}, Missing responses: {}",
                             transactionId, defaultedCount);
                 }
             }
 
-            log.info("🎉 Transaction processing complete - TransactionID: {}", transactionId);
+            log.info("Transaction processing complete - TransactionID: {}", transactionId);
 
             // Mark as processed and closed
             windowStateManager.markProcessed(transactionId);
 
         } catch (Exception e) {
-            log.error("❌ Error processing transaction: {}", transactionId, e);
+            log.error("Error processing transaction: {}", transactionId, e);
         }
     }
 
@@ -114,15 +114,15 @@ public class WindowProcessor {
                     repository.save(record);
                     updatedCount++;
 
-                    log.info("✏️ Updated DB record - RequestID: {}, TaxRate: {}",
+                    log.info("Updated DB record - RequestID: {}, TaxRate: {}",
                             response.getRequestId(), response.getTaxRate());
 
                 } catch (Exception e) {
-                    log.error("❌ Failed to update record for RequestID: {}",
+                    log.error("Failed to update record for RequestID: {}",
                             response.getRequestId(), e);
                 }
             } else {
-                log.warn("⚠️ No DB record found - TransactionID: {}, RequestID: {}",
+                log.warn("No DB record found - TransactionID: {}, RequestID: {}",
                         transactionId, response.getRequestId());
             }
         }
@@ -145,11 +145,11 @@ public class WindowProcessor {
 
                 repository.save(record);
 
-                log.info("🔧 Applied default tax - RequestID: {}, DefaultRate: {}%",
+                log.info("Applied default tax - RequestID: {}, DefaultRate: {}%",
                         record.getRequestId(), defaultTaxRate);
 
             } catch (Exception e) {
-                log.error("❌ Failed to apply default tax for RequestID: {}",
+                log.error("Failed to apply default tax for RequestID: {}",
                         record.getRequestId(), e);
             }
         }

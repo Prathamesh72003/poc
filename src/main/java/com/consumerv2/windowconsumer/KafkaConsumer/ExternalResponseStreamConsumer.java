@@ -52,12 +52,12 @@ public class ExternalResponseStreamConsumer {
 
                     // Check if window is already closed for this transaction
                     if (windowStateManager.isWindowClosed(transactionId)) {
-                        log.warn("🚫 Response REJECTED - Window already closed for TransactionID: {}, RequestID: {} (Late arrival)",
+                        log.warn("Response REJECTED - Window already closed for TransactionID: {}, RequestID: {} (Late arrival - transaction already processed)",
                                 transactionId, response.getRequestId());
                         return;
                     }
 
-                    log.info("📨 Response received - TransactionID: {}, RequestID: {}, Amount: {}, TaxRate: {}",
+                    log.info("Response received - TransactionID: {}, RequestID: {}, Amount: {}, TaxRate: {}",
                             transactionId,
                             response.getRequestId(),
                             response.getAmount(),
@@ -66,22 +66,30 @@ public class ExternalResponseStreamConsumer {
                     // Get expected count from database
                     int expectedCount = getExpectedRequestCount(transactionId);
 
-                    // Add to window state
+                    // Try to get or create window (will return null if already closed)
                     WindowStateManager.WindowState window = windowStateManager.getOrCreateWindow(
                             transactionId,
                             Duration.ofMinutes(windowDurationMinutes),
                             expectedCount
                     );
+
+                    // If window creation failed (transaction already closed), reject
+                    if (window == null) {
+                        log.warn("Response REJECTED - Cannot create window, TransactionID: {} already finalized, RequestID: {}",
+                                transactionId, response.getRequestId());
+                        return;
+                    }
+
                     window.addResponse(response);
 
                     int currentCount = window.getResponses().size();
                     boolean isComplete = window.isComplete();
 
                     if (isComplete) {
-                        log.info("✅ All responses received! - TransactionID: {}, Count: {}/{}, Window will close immediately",
+                        log.info("All responses received! - TransactionID: {}, Count: {}/{}, Window will close immediately",
                                 transactionId, currentCount, expectedCount);
                     } else {
-                        log.info("🔄 Added to window - TransactionID: {}, Current count: {}/{}, Time remaining: {} seconds",
+                        log.info("Added to window - TransactionID: {}, Current count: {}/{}, Time remaining: {} seconds",
                                 transactionId,
                                 currentCount,
                                 expectedCount,
@@ -100,19 +108,13 @@ public class ExternalResponseStreamConsumer {
             List<RequestResponse> allRequests = repository.findByTransactionId(transactionId);
             return allRequests.size();
         } catch (Exception e) {
-            log.error("❌ Failed to get expected count for TransactionID: {}, defaulting to 0", transactionId, e);
+            log.error("Failed to get expected count for TransactionID: {}, defaulting to 0", transactionId, e);
             return 0;
         }
     }
 
     private ResponsePayload parseAndCleanResponse(String rawValue) {
         try {
-            // Filter out heartbeat messages
-            if (rawValue.contains("\"heartbeat\":true")) {
-                log.debug("💓 Heartbeat received");
-                return null;
-            }
-
             String cleanedValue = rawValue;
 
             if (rawValue.startsWith("\"") && rawValue.endsWith("\"")) {
@@ -122,7 +124,7 @@ public class ExternalResponseStreamConsumer {
             return objectMapper.readValue(cleanedValue, ResponsePayload.class);
 
         } catch (Exception e) {
-            log.error("❌ Failed to parse message: {}", rawValue, e);
+            log.error("Failed to parse message: {}", rawValue, e);
             return null;
         }
     }

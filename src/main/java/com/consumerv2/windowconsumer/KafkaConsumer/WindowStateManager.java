@@ -15,6 +15,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public class WindowStateManager {
 
     private final Map<String, WindowState> activeWindows = new ConcurrentHashMap<>();
+    private final Set<String> closedTransactions = ConcurrentHashMap.newKeySet();
 
     @Data
     public static class WindowState {
@@ -54,9 +55,15 @@ public class WindowStateManager {
     }
 
     public WindowState getOrCreateWindow(String transactionId, Duration windowDuration, int expectedCount) {
+        // Check if transaction was already closed - NEVER create new window
+        if (closedTransactions.contains(transactionId)) {
+            log.warn("Cannot create window - TransactionID {} already processed and closed", transactionId);
+            return null;
+        }
+
         return activeWindows.computeIfAbsent(transactionId, id -> {
             WindowState state = new WindowState(id, windowDuration, expectedCount);
-            log.info("🪟 New window opened - TransactionID: {}, Expected responses: {}, WindowStart: {}, WindowEnd: {}, Duration: {} minutes",
+            log.info("New window opened - TransactionID: {}, Expected responses: {}, WindowStart: {}, WindowEnd: {}, Duration: {} minutes",
                     id, expectedCount, state.getWindowStart(), state.getWindowEnd(), windowDuration.toMinutes());
             return state;
         });
@@ -76,6 +83,12 @@ public class WindowStateManager {
     }
 
     public boolean isWindowClosed(String transactionId) {
+        // Check permanent closure list first
+        if (closedTransactions.contains(transactionId)) {
+            return true;
+        }
+
+        // Check active window state
         WindowState state = activeWindows.get(transactionId);
         return state != null && state.isClosed();
     }
@@ -96,20 +109,23 @@ public class WindowStateManager {
             state.setProcessed(true);
             state.setClosed(true);
         }
+        // Add to permanent closed list to prevent any future processing
+        closedTransactions.add(transactionId);
+        log.info("Transaction permanently closed - TransactionID: {}", transactionId);
     }
 
     public void removeWindow(String transactionId) {
         activeWindows.remove(transactionId);
-        log.debug("🗑️ Removed window for TransactionID: {}", transactionId);
+        log.debug("🗑Removed window for TransactionID: {}", transactionId);
     }
 
     public void cleanup() {
         activeWindows.entrySet().removeIf(entry -> {
             WindowState state = entry.getValue();
-            // Remove if processed and either expired or complete
+            // Remove from active windows if processed and closed, but keep in closedTransactions
             boolean shouldRemove = state.isProcessed() && state.isClosed();
             if (shouldRemove) {
-                log.debug("🧹 Cleaning up window for TransactionID: {}", entry.getKey());
+                log.debug("Cleaning up window for TransactionID: {} (keeping in closed list)", entry.getKey());
             }
             return shouldRemove;
         });
