@@ -34,17 +34,17 @@ public class WindowProcessor {
     }
 
     /**
-     * Check every 10 seconds for expired windows
+     * Check every 10 seconds for windows ready to process
      */
     @Scheduled(fixedRate = 10000, initialDelay = 10000)
     public void processExpiredWindows() {
-        List<WindowStateManager.WindowState> expiredWindows = windowStateManager.getExpiredWindows();
+        List<WindowStateManager.WindowState> readyWindows = windowStateManager.getWindowsReadyToProcess();
 
-        if (!expiredWindows.isEmpty()) {
-            log.info("⏰ Found {} expired windows to process", expiredWindows.size());
+        if (!readyWindows.isEmpty()) {
+            log.info("⏰ Found {} windows ready to process", readyWindows.size());
         }
 
-        for (WindowStateManager.WindowState window : expiredWindows) {
+        for (WindowStateManager.WindowState window : readyWindows) {
             try {
                 processWindow(window);
             } catch (Exception e) {
@@ -60,10 +60,15 @@ public class WindowProcessor {
     private void processWindow(WindowStateManager.WindowState window) {
         String transactionId = window.getTransactionId();
         List<ResponsePayload> responses = window.getResponses();
+        int expectedCount = window.getExpectedCount();
 
-        log.info("🔔 Window CLOSED for TransactionID: {} - Processing {} responses (Window was open for {} minutes)",
+        String closureReason = window.isComplete() ? "All responses received" : "Window timeout";
+
+        log.info("🔔 Window CLOSING for TransactionID: {} - Reason: {} - Received {}/{} responses (Window duration: {} minutes)",
                 transactionId,
+                closureReason,
                 responses.size(),
+                expectedCount,
                 java.time.Duration.between(window.getWindowStart(), window.getWindowEnd()).toMinutes());
 
         try {
@@ -72,16 +77,18 @@ public class WindowProcessor {
             log.info("✅ DB updated - TransactionID: {}, Updated records: {}",
                     transactionId, updatedCount);
 
-            // Apply default tax for missing responses
-            int defaultedCount = applyDefaultTaxForMissingResponses(transactionId);
-            if (defaultedCount > 0) {
-                log.info("⚠️ Applied default tax - TransactionID: {}, Missing responses: {}",
-                        transactionId, defaultedCount);
+            // Apply default tax for missing responses (only if some are missing)
+            if (responses.size() < expectedCount) {
+                int defaultedCount = applyDefaultTaxForMissingResponses(transactionId);
+                if (defaultedCount > 0) {
+                    log.info("⚠️ Applied default tax - TransactionID: {}, Missing responses: {}",
+                            transactionId, defaultedCount);
+                }
             }
 
             log.info("🎉 Transaction processing complete - TransactionID: {}", transactionId);
 
-            // Mark as processed
+            // Mark as processed and closed
             windowStateManager.markProcessed(transactionId);
 
         } catch (Exception e) {
